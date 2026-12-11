@@ -1,4 +1,4 @@
-# lianShuBackup
+# lianshu-backup
 
 Back up posts from your personal Facebook profile using Facebook Login and the Graph API. Each post gets a JSON file and its downloadable attachments. The JSON includes comments and replies that Facebook makes available to your app. Some videos only expose a preview image, and other people’s comments may require their authorization. See [Meta’s post reference](https://developers.facebook.com/docs/graph-api/reference/post/) and [comment access rules](https://developers.facebook.com/docs/graph-api/reference/object/comments/).
 
