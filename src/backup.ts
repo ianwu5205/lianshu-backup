@@ -91,22 +91,44 @@ async function downloadMedia(directory: string, prefix: string, attachments: Att
 }
 
 /** Back up new posts, re-fetch everything, or resume past existing posts. */
-export async function backupPosts(cwd: string, accessToken: string, account: string, fullBackup = false, resume = false, backupFolder = 'backups', refreshComments = false): Promise<BackupSummary> {
+export async function backupPosts(
+  cwd: string,
+  accessToken: string,
+  account: string,
+  fullBackup = false,
+  resume = false,
+  backupFolder = 'backups',
+  refreshComments = false,
+  until?: string,
+): Promise<BackupSummary> {
   const summary: BackupSummary = { saved: 0, failed: 0, stoppedAtExisting: false }
   let seen = 0
-  for await (const post of facebookPosts(accessToken)) {
-    seen++
+  let resumeUntil = until
+  try {
+    for await (const post of facebookPosts(accessToken, until)) {
+      seen++
+      const created = Date.parse(post.created_time)
+      if (!Number.isNaN(created)) resumeUntil = String(Math.floor(created / 1000) + 1)
+      if (await backupPost(post) === 'stop') break
+    }
+  } catch (error) {
+    if (error instanceof FacebookRateLimitError) error.resumeUntil = resumeUntil
+    throw error
+  }
+  return summary
+
+  async function backupPost(post: FacebookPost): Promise<'stop' | undefined> {
     try {
       const path = jsonPath(cwd, post, account, backupFolder)
       const savedAlready = !fullBackup && await exists(path)
       if (savedAlready && !resume && !refreshComments) {
         console.log(`Stop at existing post ${post.id} (${post.created_time}).`)
         summary.stoppedAtExisting = true
-        break
+        return 'stop'
       }
       if (savedAlready && !refreshComments) {
         console.log(`Skip existing post ${seen}: ${post.id} (${post.created_time}).`)
-        continue
+        return
       }
       console.log(savedAlready
         ? `Refresh comments for post ${seen}: ${post.id} (${post.created_time}).`
@@ -132,5 +154,4 @@ export async function backupPosts(cwd: string, accessToken: string, account: str
       debug('Run with --resume to retry failed posts.')
     }
   }
-  return summary
 }

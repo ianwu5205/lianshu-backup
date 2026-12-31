@@ -8,7 +8,7 @@ import { credentialAccounts, getCredentials } from './oauth.ts'
 const help = `lianshu-backup - back up your Facebook posts, comments, and media
 
 Usage:
-  lianshu-backup [-a <alias>] [--resume | --full-backup] [--refresh-comments] [--backup-folder <path>] [--madmax]
+  lianshu-backup [-a <alias>] [--resume | --full-backup] [--refresh-comments] [--until <unix>] [--backup-folder <path>] [--madmax]
   lianshu-backup --account <alias> --auth
   lianshu-backup --help
   lianshu-backup --version
@@ -19,6 +19,7 @@ Options:
   --resume       Continue through all pages and fill in missing posts
   --refresh-comments  Refresh comments on already saved posts
   --full-backup  Re-fetch every post and media file
+  --until <unix> Start listing posts at this unix timestamp (skip newer pages)
   --backup-folder <path>  Save backups in this folder (default: backups)
   --madmax       Skip the default one Graph API request per second throttle
   -h, --help     Show this help
@@ -48,6 +49,10 @@ async function main(): Promise<void> {
   const folderIndex = args.indexOf('--backup-folder')
   const backupFolder = folderIndex === -1 ? 'backups' : args[folderIndex + 1]
   if (!backupFolder || backupFolder.startsWith('-')) throw new Error('--backup-folder requires a path')
+  const untilIndex = args.indexOf('--until')
+  const until = untilIndex === -1 ? undefined : args[untilIndex + 1]
+  if (untilIndex !== -1 && (!until || until.startsWith('-'))) throw new Error('--until requires a unix timestamp')
+  if (until !== undefined && !/^\d+$/.test(until)) throw new Error('--until must be a unix timestamp in seconds')
   const accountOptions = args.map((argument, index) => ['-a', '--account'].includes(argument) ? index : -1).filter((index) => index !== -1)
   if (accountOptions.length > 1) throw new Error('--account may only be specified once')
   const accountIndex = accountOptions[0] ?? -1
@@ -56,8 +61,8 @@ async function main(): Promise<void> {
   if (account && (!/^[A-Za-z0-9._-]+$/.test(account) || account === '.' || account === '..')) throw new Error(`Unsafe Facebook alias: ${account}`)
   const auth = args.includes('--auth')
   if (auth && !account) throw new Error('--auth requires --account')
-  const values = new Set([folderIndex + 1, accountIndex + 1].filter((index) => index > 0))
-  const unknown = args.filter((argument, index) => !['-a', '--account', '--auth', '--resume', '--refresh-comments', '--full-backup', '--backup-folder', '--madmax'].includes(argument) && !values.has(index))
+  const values = new Set([folderIndex + 1, untilIndex + 1, accountIndex + 1].filter((index) => index > 0))
+  const unknown = args.filter((argument, index) => !['-a', '--account', '--auth', '--resume', '--refresh-comments', '--full-backup', '--until', '--backup-folder', '--madmax'].includes(argument) && !values.has(index))
   if (unknown.length) throw new Error(`Unknown option: ${unknown[0]}`)
   if (args.includes('--resume') && args.includes('--full-backup')) throw new Error('--resume and --full-backup cannot be used together')
 
@@ -82,13 +87,19 @@ async function main(): Promise<void> {
     console.log(`Start process ${selectedAccount} posts.`)
     try {
       const credentials = await getCredentials(config, selectedAccount, auth)
-      const summary = await backupPosts(cwd, credentials.access_token, selectedAccount, args.includes('--full-backup'), args.includes('--resume'), backupFolder, args.includes('--refresh-comments'))
+      const summary = await backupPosts(cwd, credentials.access_token, selectedAccount, args.includes('--full-backup'), args.includes('--resume'), backupFolder, args.includes('--refresh-comments'), until)
       console.log(`${selectedAccount}: Saved ${summary.saved} posts with ${summary.failed} failures.`)
       if (summary.failed) process.exitCode = 1
     } catch (error) {
       console.error(`${selectedAccount}: ${error instanceof Error ? error.message : String(error)}`)
       process.exitCode = 1
-      if (error instanceof FacebookRateLimitError) break
+      if (error instanceof FacebookRateLimitError) {
+        if (error.resumeUntil) {
+          const folder = backupFolder === 'backups' ? '' : ` --backup-folder ${backupFolder}`
+          console.error(`Next: node dist/cli.js --account ${selectedAccount} --resume --until ${error.resumeUntil}${folder}`)
+        }
+        break
+      }
     }
   }
 }

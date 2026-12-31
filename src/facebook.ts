@@ -18,6 +18,9 @@ export function configureFacebookApi(options: FacebookApiOptions): void {
 }
 
 export class FacebookRateLimitError extends Error {
+  /** Unix seconds to pass as `--until` to continue from the interrupted post. */
+  resumeUntil?: string
+
   constructor(status: number, code?: number) {
     const detail = code === undefined ? `HTTP ${status}` : `HTTP ${status}, Graph code ${code}`
     super(`Facebook rate limited (${detail}). Stopped. Wait, then rerun with --resume.`)
@@ -182,10 +185,14 @@ function oldestCreatedUnix(posts: FacebookPost[]): string | undefined {
  * Page through the authorized profile's posts.
  * Professional / New Pages Experience accounts reject `/me/posts`, so this uses
  * `me?fields=posts...` and continues with `.until(...)` instead of the edge URL.
+ * Pass `startUntil` (unix seconds) to skip newer pages after a rate-limit stop.
  */
-export async function* facebookPosts(token: string): AsyncGenerator<FacebookPost> {
+export async function* facebookPosts(token: string, startUntil?: string): AsyncGenerator<FacebookPost> {
+  if (startUntil !== undefined && !/^\d+$/.test(startUntil)) {
+    throw new Error(`Invalid until timestamp: ${startUntil}`)
+  }
   const seen = new Set<string>()
-  let until: string | undefined
+  let until: string | undefined = startUntil
   let pageNumber = 0
   for (;;) {
     pageNumber++

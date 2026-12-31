@@ -80,6 +80,35 @@ test('backs up paginated posts, media and replies, then refreshes comments on re
   assert.equal(fetch.mock.callCount(), 16)
 })
 
+test('starts listing at --until and skips newer pages', async (t) => {
+  configureFacebookApi({ madmax: true })
+  t.after(() => configureFacebookApi({ madmax: false }))
+  const cwd = await mkdtemp(join(tmpdir(), 'lianshu-backup-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const fields: string[] = []
+  t.mock.method(globalThis, 'fetch', async (input: URL | string, init?: RequestInit) => {
+    const url = new URL(String(input))
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer token')
+    if (url.pathname === '/v27.0/me') {
+      fields.push(url.searchParams.get('fields') ?? '')
+      return Response.json({
+        posts: {
+          data: [{ id: '12_old', created_time: '2018-10-02T14:50:35+0000' }],
+        },
+      })
+    }
+    if (url.pathname === '/v27.0/12_old/comments') return Response.json({ data: [] })
+    throw new Error(`Unexpected request to ${url.pathname}`)
+  })
+
+  assert.deepEqual(
+    await backupPosts(cwd, 'token', 'personal', false, true, 'backups', false, '1538491835'),
+    { saved: 1, failed: 0, stoppedAtExisting: false },
+  )
+  assert.equal(fields.length, 1)
+  assert.match(fields[0]!, /^posts\.limit\(100\)\.until\(1538491835\)\{/)
+})
+
 test('stops when Facebook returns HTTP 429', async (t) => {
   configureFacebookApi({ madmax: true })
   t.after(() => configureFacebookApi({ madmax: false }))
@@ -127,7 +156,11 @@ test('stops backupPosts immediately when rate limited mid-page', async (t) => {
 
   await assert.rejects(
     () => backupPosts(cwd, 'token', 'personal'),
-    FacebookRateLimitError,
+    (error: unknown) => {
+      assert.ok(error instanceof FacebookRateLimitError)
+      assert.equal(error.resumeUntil, String(Date.parse('2026-12-08T00:00:00Z') / 1000 + 1))
+      return true
+    },
   )
   assert.equal(fetch.mock.callCount(), 2)
 })
