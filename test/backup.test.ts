@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { backupPosts, postDirectory } from '../src/backup.ts'
 import { authUrl, configureFacebookApi, FacebookRateLimitError, facebookPosts } from '../src/facebook.ts'
 
@@ -125,7 +127,7 @@ test('stops when Facebook returns HTTP 429', async (t) => {
     (error: unknown) => {
       assert.ok(error instanceof FacebookRateLimitError)
       assert.match(error.message, /rate limited \(HTTP 429, Graph code 17\)/)
-      assert.match(error.message, /--resume/)
+      assert.match(error.message, /resume the backup/)
       return true
     },
   )
@@ -163,4 +165,45 @@ test('stops backupPosts immediately when rate limited mid-page', async (t) => {
     },
   )
   assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('prints a Next command that keeps the backup mode after a rate-limit stop', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'lianshu-backup-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await mkdir(join(cwd, '.credentials'))
+  await writeFile(join(cwd, '.credentials', 'personal.json'), JSON.stringify({
+    access_token: 'token', user_id: '12', name: 'Test', account: 'personal', expires_at: '2999-01-01T00:00:00.000Z',
+  }))
+  const mock = join(cwd, 'mock.mjs')
+  await writeFile(mock, `globalThis.fetch = async (input) => {
+  if (new URL(String(input)).pathname.endsWith('/me') && !process.env.LIMIT_FIRST_PAGE) {
+    return Response.json({ posts: { data: [{ id: '12_1', created_time: '2026-12-08T00:00:00+0000' }] } })
+  }
+  return Response.json({ error: { code: 4 } }, { status: 403 })
+}
+`)
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
+  const next = (args: string[], env: Record<string, string> = {}): string | undefined => {
+    const result = spawnSync(process.execPath, [
+      '--experimental-strip-types', '--import', pathToFileURL(mock).href,
+      cli, '--account', 'personal', '--madmax', ...args,
+    ], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, FACEBOOK_APP_ID: 'app', FACEBOOK_APP_SECRET: 'secret', ...env },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    return result.stderr.split('\n').find((line) => line.startsWith('Next: '))
+  }
+  const base = 'Next: node dist/cli.js --account personal'
+  const until = `--until ${Date.parse('2026-12-08T00:00:00Z') / 1000 + 1}`
+
+  assert.equal(next([]), `${base} --resume ${until}`)
+  assert.equal(next(['--full-backup']), `${base} --full-backup ${until}`)
+  assert.equal(next(['--refresh-comments']), `${base} --resume --refresh-comments ${until}`)
+  assert.equal(
+    next(['--full-backup', '--refresh-comments', '--backup-folder', 'archive']),
+    `${base} --full-backup --refresh-comments ${until} --backup-folder archive`,
+  )
+  assert.equal(next(['--full-backup'], { LIMIT_FIRST_PAGE: '1' }), `${base} --full-backup`)
 })

@@ -94,10 +94,12 @@ async function main(): Promise<void> {
       console.error(`${selectedAccount}: ${error instanceof Error ? error.message : String(error)}`)
       process.exitCode = 1
       if (error instanceof FacebookRateLimitError) {
-        if (error.resumeUntil) {
-          const folder = backupFolder === 'backups' ? '' : ` --backup-folder ${backupFolder}`
-          console.error(`Next: node dist/cli.js --account ${selectedAccount} --resume --until ${error.resumeUntil}${folder}`)
-        }
+        const next = ['node', 'dist/cli.js', '--account', selectedAccount]
+        next.push(args.includes('--full-backup') ? '--full-backup' : '--resume')
+        if (args.includes('--refresh-comments')) next.push('--refresh-comments')
+        if (error.resumeUntil) next.push('--until', error.resumeUntil)
+        if (backupFolder !== 'backups') next.push('--backup-folder', backupFolder)
+        console.error(`Next: ${next.join(' ')}`)
         break
       }
     }

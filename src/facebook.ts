@@ -23,7 +23,7 @@ export class FacebookRateLimitError extends Error {
 
   constructor(status: number, code?: number) {
     const detail = code === undefined ? `HTTP ${status}` : `HTTP ${status}, Graph code ${code}`
-    super(`Facebook rate limited (${detail}). Stopped. Wait, then rerun with --resume.`)
+    super(`Facebook rate limited (${detail}). Stopped. Wait, then resume the backup.`)
     this.name = 'FacebookRateLimitError'
   }
 }

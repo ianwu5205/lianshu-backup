@@ -19,7 +19,7 @@ node dist/cli.js --account personal
 
 - The default backs up new posts until it reaches an existing backup. Omit `--account` to run for all saved accounts.
 - `--resume` walks all pages and fills in missing posts without re-fetching comments on saved posts. Use it to retry a run with failed posts.
-- `--until <unix>` starts the posts listing at that unix timestamp so you can skip newer pages after a rate-limit stop. Use the `until` value from the last `Fetch Facebook posts page N (until …)` log line.
+- `--until <unix>` starts the posts listing at that unix timestamp so you can skip newer pages after a rate-limit stop. When a run is rate limited, the CLI prints a `Next:` command that includes this value and keeps `--full-backup` or `--refresh-comments` if you used them. Run that command later to continue from where the backup stopped.
 - `--refresh-comments` walks all pages and refreshes comments on already saved posts.
 - `--full-backup` re-fetches every post and its media.
 - `--auth --account personal` signs in again and then backs up. Use this if Facebook revokes a previously saved login.
